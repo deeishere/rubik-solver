@@ -182,3 +182,22 @@ footer{max-width:1160px;margin:28px auto 0;padding:18px 10px 24px;border-top:1px
 [data-theme=light] .empty-overlay{background:#f6f6f2b0}
 [data-theme=light] .move-chip.current{background:#e7f6d4;color:#4f7a25;border-color:#cfe6b4}
 [data-theme=light] .progress-cell.active{box-shadow:0 0 0 3px #7fb83a22}
+
+.loading-modal{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:#000c;backdrop-filter:blur(7px);transition:opacity .35s,visibility .35s}
+.loading-modal.finished{opacity:0;visibility:hidden;pointer-events:none}
+.loading-card{width:min(90vw,390px);padding:32px 24px;border:1px solid var(--line-2);border-radius:16px;background:var(--panel);box-shadow:0 24px 80px #0009;display:flex;align-items:center;flex-direction:column;gap:14px;text-align:center;color:var(--soft);font-size:13px}
+.loading-card strong{font-size:16px;color:var(--ink)}
+.loading-card b{color:var(--accent);font:500 18px var(--mono)}
+.cooking-card{padding-top:24px}
+.cooking-pot{height:76px;width:96px;position:relative;margin:0 auto 4px}
+.pot-body{position:absolute;left:13px;bottom:4px;width:66px;height:34px;border:3px solid var(--accent);border-radius:5px 5px 18px 18px;background:linear-gradient(180deg,#b8f36b22,#b8f36b08);display:flex;justify-content:center;align-items:center;gap:7px;overflow:hidden}
+.pot-body i{width:7px;height:7px;border-radius:50%;background:#f3d466;animation:ingredients-bob .7s ease-in-out infinite alternate}
+.pot-body i:nth-child(2){background:#f2463e;animation-delay:.2s}.pot-body i:nth-child(3){background:#70b7e3;animation-delay:.4s}
+.pot-lid{position:absolute;left:9px;bottom:39px;width:74px;height:7px;border-radius:7px;background:var(--accent);animation:lid-rattle .45s ease-in-out infinite alternate;transform-origin:center bottom}
+.pot-lid:before{content:"";position:absolute;width:14px;height:5px;border-radius:5px 5px 0 0;background:var(--accent);left:30px;top:-4px}
+.pot-handle{position:absolute;right:1px;bottom:14px;width:16px;height:16px;border:3px solid var(--accent);border-left:0;border-radius:0 10px 10px 0}
+.pot-steam{position:absolute;bottom:48px;width:7px;height:16px;border:2px solid #70b7e3;border-bottom:0;border-radius:50% 50% 0 0;opacity:0;animation:steam-rise 1.4s ease-out infinite}
+.steam-one{left:28px}.steam-two{left:47px;animation-delay:.45s}.steam-three{left:65px;animation-delay:.9s}
+@keyframes steam-rise{0%{opacity:0;transform:translateY(8px) scale(.8)}35%{opacity:.9}100%{opacity:0;transform:translateY(-12px) scale(1.2)}}
+@keyframes ingredients-bob{to{transform:translateY(-5px)}}
+@keyframes lid-rattle{to{transform:rotate(3deg) translateY(-2px)}}

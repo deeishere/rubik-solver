@@ -36,9 +36,83 @@ function initCube(){const canvasHost=$('cubeCanvas');renderer=new THREE.WebGLRen
 function faceIndex(face,x,y,z){let row,col;switch(face){case'U':row=z+1;col=x+1;break;case'R':row=1-y;col=1-z;break;case'F':row=1-y;col=x+1;break;case'D':row=1-z;col=x+1;break;case'L':row=1-y;col=z+1;break;case'B':row=1-y;col=1-x;break}return row*3+col}
 function resetCubies(){for(const cube of cubies){cube.position.copy(cube.userData.home);cube.quaternion.identity()}}
 function paintCubeFromFaceColors(){if(!cubies.length)return;resetCubies();for(const cube of cubies)cube.children.forEach(sticker=>{if(sticker.userData.face){let index=sticker.userData.index;const color=faces[sticker.userData.face][index]||faceNames[sticker.userData.face];sticker.material.color.set(colorHex[color]||'#252820')}})}
-function enableCubeDrag(){const surface=$('cubeCanvas');let dragging=false,lastX=0,lastY=0;surface.style.touchAction='none';surface.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;surface.setPointerCapture(e.pointerId);$('cubeStage').style.cursor='grabbing'});surface.addEventListener('pointermove',e=>{if(!dragging)return;const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;const spherical=new THREE.Spherical().setFromVector3(camera.position);spherical.theta-=dx*.009;spherical.phi=THREE.MathUtils.clamp(spherical.phi+dy*.009,.15,Math.PI-.15);camera.position.setFromSpherical(spherical);camera.lookAt(0,0,0)});const release=e=>{dragging=false;$('cubeStage').style.cursor='grab';if(surface.hasPointerCapture(e.pointerId))surface.releasePointerCapture(e.pointerId)};surface.addEventListener('pointerup',release);surface.addEventListener('pointercancel',release)}
+function turnStickerLayer(sticker, axis) {
+  const layer = Math.round(sticker.parent.position.dot(axis));
+  const next = Object.fromEntries(faceOrder.map(face => [face, Array(9)]));
+  for (const cube of cubies) {
+    const selected = Math.round(cube.position.dot(axis)) === layer;
+    // Keep the solver's centers fixed when a middle slice turns.
+    const angle = ((selected ? 1 : 0) - (layer === 0 ? 1 : 0)) * Math.PI / 2;
+    const position = cube.position.clone().applyAxisAngle(axis, angle).round();
+    for (const tile of cube.children) {
+      const {face, index} = tile.userData;
+      const normal = new THREE.Vector3(...directions[face]).applyQuaternion(cube.quaternion)
+        .applyAxisAngle(axis, angle).round();
+      const dest = faceOrder.find(f => normal.dot(new THREE.Vector3(...directions[f])) === 1);
+      next[dest][faceIndex(dest, position.x, position.y, position.z)] = faces[face][index] || faceNames[face];
+    }
+  }
+  if (layer === 0) root.rotateOnAxis(axis, Math.PI / 2);
+  faces = next;
+  resetSolution();
+  renderInputs();
+  $('emptyOverlay').style.display = 'none';
+  $('scanError').textContent = '';
+}
+
+function enableCubeDrag() {
+  const surface = $('cubeCanvas');
+  const ray = new THREE.Raycaster();
+  let drag;
+  surface.style.touchAction = 'none';
+  surface.addEventListener('pointerdown', e => {
+    if (drag || e.button !== 0) return;
+    const rect = surface.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(2*(e.clientX-rect.left)/rect.width-1,
+      1-2*(e.clientY-rect.top)/rect.height), camera);
+    const hit = ray.intersectObjects(cubies, true)[0];
+    drag = {id:e.pointerId, x:e.clientX, y:e.clientY, hit:hit?.object.userData.face && hit};
+    surface.setPointerCapture(e.pointerId);
+  });
+  surface.addEventListener('pointermove', e => {
+    if (!drag || drag.id !== e.pointerId || drag.done) return;
+    const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+    if (drag.hit) {
+      if (Math.hypot(dx,dy) < 10) return;
+      drag.done = true;
+      if (turnInProgress || $('solveButton').disabled || $('cubeStage').classList.contains('celebrating')) return;
+      pause();
+      const {object,point} = drag.hit;
+      const normal = new THREE.Vector3(...directions[object.userData.face]).applyQuaternion(object.parent.quaternion).round();
+      const origin = point.clone().project(camera);
+      let best = -1, axis;
+      for (const name of ['R','U','F']) {
+        const tangent = new THREE.Vector3(...directions[name]);
+        if (normal.dot(tangent)) continue;
+        const end = point.clone().add(tangent.clone().applyQuaternion(root.quaternion)).project(camera).sub(origin);
+        const screen = new THREE.Vector2(end.x*surface.clientWidth,-end.y*surface.clientHeight).normalize();
+        const score = screen.x*dx + screen.y*dy;
+        if (Math.abs(score) > best) {
+          best = Math.abs(score);
+          axis = normal.clone().cross(tangent).multiplyScalar(Math.sign(score));
+        }
+      }
+      turnStickerLayer(object,axis);
+    } else {
+      const spherical = new THREE.Spherical().setFromVector3(camera.position);
+      spherical.theta -= dx*.009;
+      spherical.phi = THREE.MathUtils.clamp(spherical.phi+dy*.009,.15,Math.PI-.15);
+      camera.position.setFromSpherical(spherical);
+      camera.lookAt(0,0,0);
+      drag.x=e.clientX;
+      drag.y=e.clientY;
+    }
+  });
+  surface.addEventListener('lostpointercapture', e => { if (drag?.id === e.pointerId) drag = null; });
+}
 function animate(){requestAnimationFrame(animate);renderer.render(scene,camera)}
-function applyMove(move){const face=move[0],axis=new THREE.Vector3(...directions[face]),slice=cubies.filter(c=>c.position.dot(axis)>.5);const angle=(move.endsWith("'")?1:-1)*(move.endsWith('2')?Math.PI:Math.PI/2);return new Promise(resolve=>{let elapsed=0;const duration=360,start=performance.now();const tick=now=>{elapsed=Math.min((now-start)/duration,1);const current=angle*elapsed;const delta=current-(tick.prev||0);tick.prev=current;slice.forEach(c=>{c.position.applyAxisAngle(axis,delta);c.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis,delta))});if(elapsed<1)requestAnimationFrame(tick);else{slice.forEach(c=>{c.position.set(Math.round(c.position.x),Math.round(c.position.y),Math.round(c.position.z));const m=new THREE.Matrix4().makeRotationFromQuaternion(c.quaternion);m.elements=m.elements.map(Math.round);c.quaternion.setFromRotationMatrix(m)});resolve()}};requestAnimationFrame(tick)})}
+let turnInProgress=false;
+function applyMove(move){turnInProgress=true;const face=move[0],axis=new THREE.Vector3(...directions[face]),slice=cubies.filter(c=>c.position.dot(axis)>.5);const angle=(move.endsWith("'")?1:-1)*(move.endsWith('2')?Math.PI:Math.PI/2);return new Promise(resolve=>{let elapsed=0;const duration=360,start=performance.now();const tick=now=>{elapsed=Math.min((now-start)/duration,1);const current=angle*elapsed;const delta=current-(tick.prev||0);tick.prev=current;slice.forEach(c=>{c.position.applyAxisAngle(axis,delta);c.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis,delta))});if(elapsed<1)requestAnimationFrame(tick);else{slice.forEach(c=>{c.position.set(Math.round(c.position.x),Math.round(c.position.y),Math.round(c.position.z));const m=new THREE.Matrix4().makeRotationFromQuaternion(c.quaternion);m.elements=m.elements.map(Math.round);c.quaternion.setFromRotationMatrix(m)});turnInProgress=false;resolve()}};requestAnimationFrame(tick)})}
 function updatePlayer(){const solved=!!moves.length;$('moveTotal').innerHTML=solved?`${moves.length} <span>MOVES</span>`:'— <span>MOVES</span>';$('moveCounter').textContent=solved?`MOVE ${position} OF ${moves.length}`:'READY WHEN YOU ARE';$('currentMove').textContent=position?moves[position-1]:'—';$('prevButton').disabled=!solved||position===0;$('nextButton').disabled=!solved||position===moves.length;$('moveSlider').disabled=!solved;$('moveSlider').max=moves.length;$('moveSlider').value=position;$('playButton').disabled=!solved;$('playIcon').textContent=playing?'Ⅱ':'▶';$('playText').textContent=playing?'Pause solution':'Play solution';$('movesList').innerHTML=solved?moves.map((m,i)=>`<button class="move-chip ${i===position-1?'current':''}" data-i="${i+1}">${m}</button>`).join(''):'<span class="muted">Solve your cube to see the move sequence.</span>';$('movesList').querySelectorAll('.move-chip').forEach(b=>b.onclick=()=>goTo(Number(b.dataset.i)));$('copyButton').disabled=!solved;$('endLabel').textContent=solved?`MOVE ${moves.length}`:'FINISH'}
 function inverse(move){return move.endsWith('2')?move:move.endsWith("'")?move[0]:move+"'"}
 let turnQueue=Promise.resolve();
@@ -50,9 +124,11 @@ async function solve(){let state;try{state=getState()}catch(e){$('scanError').te
 
 function applyTheme(t){document.documentElement.dataset.theme=t;localStorage.setItem('theme',t);$('themeToggle').innerHTML=t==='light'?'☾ DARK':'☀ LIGHT'}
 
-$('cameraButton').onclick=()=>stream?stopCamera():startCamera();$('captureButton').onclick=capture;$('uploadButton').onclick=()=>$('photoInput').click();$('photoInput').onchange=e=>uploadPhotos(e.target.files);$('solveButton').onclick=solve;$('clearButton').onclick=()=>{faces=Object.fromEntries(faceOrder.map(f=>[f,Array(9).fill(null)]));renderInputs();$('scanError').textContent='';moves=[];position=0;updatePlayer();$('emptyOverlay').style.display='flex'};$('prevButton').onclick=()=>goTo(position-1);$('nextButton').onclick=()=>goTo(position+1);$('moveSlider').oninput=e=>goTo(Number(e.target.value));$('playButton').onclick=play;$('viewReset').onclick=()=>{camera.position.set(3.6,2.8,8.2);camera.lookAt(0,0,0)};$('copyButton').onclick=()=>navigator.clipboard.writeText(moves.join(' '));document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')goTo(Math.min(position+1,moves.length));if(e.key==='ArrowLeft')goTo(Math.max(position-1,0))});
+$('cameraButton').onclick=()=>stream?stopCamera():startCamera();$('captureButton').onclick=capture;$('uploadButton').onclick=()=>$('photoInput').click();$('photoInput').onchange=e=>uploadPhotos(e.target.files);$('solveButton').onclick=solve;$('clearButton').onclick=()=>{faces=Object.fromEntries(faceOrder.map(f=>[f,Array(9).fill(null)]));renderInputs();$('scanError').textContent='';moves=[];position=0;updatePlayer();$('emptyOverlay').style.display='none'};$('prevButton').onclick=()=>goTo(position-1);$('nextButton').onclick=()=>goTo(position+1);$('moveSlider').oninput=e=>goTo(Number(e.target.value));$('playButton').onclick=play;$('viewReset').onclick=()=>{camera.position.set(3.6,2.8,8.2);camera.lookAt(0,0,0)};$('copyButton').onclick=()=>navigator.clipboard.writeText(moves.join(' '));document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')goTo(Math.min(position+1,moves.length));if(e.key==='ArrowLeft')goTo(Math.max(position-1,0))});
 $('themeToggle').onclick=()=>applyTheme(document.documentElement.dataset.theme==='light'?'dark':'light');
 applyTheme(document.documentElement.dataset.theme||'dark');
 buildInputs();updatePlayer();initCube();enableCubeDrag();paintCubeFromFaceColors();$('orientationText').textContent='Order U R F D L B; keep these adjacent edges at top: U→B, R→U, F→U, D→F, L→U, B→U.';
 // Start downloading the scanner model in the background so the first scan is fast.
 (window.requestIdleCallback||setTimeout)(()=>loadModel().catch(e=>console.warn('Model preload failed',e)));
+let loadingSeconds=3;
+const loadingTimer=setInterval(()=>{loadingSeconds--;if(loadingSeconds<=0){clearInterval(loadingTimer);$('loadingModal').classList.add('finished')}else $('loadingCountdown').textContent=loadingSeconds},1000);
